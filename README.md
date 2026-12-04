@@ -38,6 +38,29 @@ python -m aegis.cli selftest-office  /dir/of/real/office/files   # validate the 
 
 ---
 
+## Deploy a live URL
+
+GitHub **Pages cannot host this** — Pages serves static files only, and this app needs Python to run
+the detector. Deploy it to a free Python host instead; both options below run the full pipeline
+(PDF + Word + Excel) straight from this repo.
+
+**Hugging Face Spaces (recommended — free, 16 GB RAM, handles all three detectors):**
+1. huggingface.co → **New Space** → SDK **Docker**.
+2. Push this repo to the Space's git remote (or point the Space at this GitHub repo). The `Dockerfile`
+   is detected automatically; the app serves on port 7860.
+3. Open the Space URL (`https://huggingface.co/spaces/<you>/aegis`).
+
+**Render (one-click from GitHub via `render.yaml`):**
+1. render.com → **New → Blueprint** → pick `Deepika1108-byte/aegis`. It reads `render.yaml`.
+2. Deploy on the **Free** plan → you get `https://aegis-xxxx.onrender.com`.
+3. Note: the free tier has 512 MB RAM (enough for PDF; loading Word *and* Excel may need a larger
+   instance) and sleeps after ~15 min idle, so the first visit takes ~1 min to wake.
+
+On any host the first request is slow while the detector is built from the bundled data; after that
+it's immediate. (Local production run: `gunicorn server.app:app -b 0.0.0.0:7860 -w 1 -t 300`.)
+
+---
+
 ## What it does
 
 For each uploaded PDF, AEGIS forms **two independent feature views**:
