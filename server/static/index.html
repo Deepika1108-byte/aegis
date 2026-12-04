@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEGIS — Document Malware Detector</title>
+<style>
+  :root{--ink:#15202b;--bg:#f4f6f9;--blue:#2f6db5;--teal:#2a9d8f;--amber:#e07b39;
+        --red:#c0392b;--green:#2e8b57;--muted:#5a6b7b;--line:#dbe2ea;}
+  *{box-sizing:border-box}
+  body{margin:0;background:#eef1f5;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;line-height:1.5}
+  .wrap{max-width:900px;margin:0 auto;padding:26px 20px 60px}
+  header h1{margin:0;font-size:24px}
+  header .sub{color:var(--muted);font-size:14px;margin-top:3px}
+  .bar{height:5px;background:var(--blue);border-radius:3px;margin:12px 0 18px}
+  .drop{border:2px dashed var(--blue);border-radius:12px;background:#fff;padding:30px;text-align:center;cursor:pointer;transition:.15s}
+  .drop.over{background:#eaf1fb;border-color:var(--teal)}
+  .drop p{margin:6px 0;color:var(--muted)}
+  .drop .big{font-size:16px;color:var(--ink);font-weight:600}
+  .btn{display:inline-block;background:var(--blue);color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:14px;cursor:pointer;font-weight:600}
+  .btn.ghost{background:#fff;color:var(--blue);border:1.5px solid var(--blue)}
+  .btn:disabled{opacity:.5;cursor:default}
+  .card{background:#fff;border-radius:12px;padding:18px 20px;margin-top:18px;box-shadow:0 1px 10px rgba(0,0,0,.05)}
+  .verdict{display:flex;align-items:center;gap:14px}
+  .pill{font-size:17px;font-weight:700;color:#fff;border-radius:22px;padding:7px 18px}
+  .pill.mal{background:var(--red)} .pill.ben{background:var(--green)}
+  .meta{color:var(--muted);font-size:13px}
+  h3{font-size:13px;letter-spacing:.5px;text-transform:uppercase;color:var(--muted);margin:18px 0 8px}
+  .views{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .view{border:1px solid var(--line);border-radius:10px;padding:13px 14px}
+  .view .name{font-weight:700;font-size:15px}
+  .view .stat{font-size:13px;color:var(--muted);margin:3px 0}
+  .reject{color:var(--red);font-weight:700} .pass{color:var(--green);font-weight:700}
+  .track{height:10px;background:var(--bg);border-radius:6px;position:relative;margin:8px 0 4px}
+  .fill{height:10px;border-radius:6px;background:var(--teal)}
+  .thr{position:absolute;top:-3px;width:2px;height:16px;background:var(--red)}
+  .shap{margin-top:8px;font-size:12.5px}
+  .shap .row{display:flex;align-items:center;gap:8px;margin:2px 0}
+  .shap .fn{width:120px;color:var(--ink);flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .shap .b{height:11px;border-radius:3px}
+  .shap .pos{background:var(--red)} .shap .neg{background:#9fb3c6}
+  .shap .v{color:var(--muted);flex:none}
+  table.feat{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:4px}
+  table.feat td{border-bottom:1px solid var(--line);padding:3px 6px}
+  table.feat td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+  .trace td{border-bottom:1px solid var(--line);padding:4px 7px;font-size:12.5px}
+  .trace th{text-align:left;color:var(--muted);font-size:11px;text-transform:uppercase;padding:0 7px 4px}
+  .caught{color:var(--green);font-weight:700}.evaded{color:var(--red);font-weight:700}
+  .err{color:var(--red);font-size:13px;margin-top:10px}
+  .note{color:var(--muted);font-size:12px;margin-top:14px;line-height:1.45}
+  .spin{display:inline-block;width:15px;height:15px;border:2px solid #cfe;border-top-color:var(--blue);border-radius:50%;animation:s .8s linear infinite;vertical-align:-2px}
+  @keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>AEGIS — Document Malware Detector</h1>
+    <div class="sub">Adversarially-robust Explainable Guard via Independent Subspaces · live PDF classification (real pipeline)</div>
+  </header>
+  <div class="bar"></div>
+
+  <div id="drop" class="drop">
+    <p class="big">Drop a PDF here, or click to choose a file</p>
+    <p>The real detector runs locally: two views → conformal p-values → cross-view veto.</p>
+    <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+  </div>
+  <div id="err" class="err"></div>
+
+  <div id="result" style="display:none"></div>
+
+  <div class="note" id="metanote"></div>
+  <div class="note">
+    AEGIS flags a file if <b>either</b> view rejects it (p ≤ α). The union bound keeps the clean
+    false-positive rate at or below ε. SHAP shows the evidence each view used; red bars push toward
+    “malicious”. This build is the PDF reference implementation from the Paper&nbsp;3 pipeline.
+  </div>
+</div>
+
+<script>
+const drop=document.getElementById('drop'), file=document.getElementById('file'),
+      result=document.getElementById('result'), err=document.getElementById('err');
+let lastFile=null;
+
+drop.onclick=()=>file.click();
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');if(e.dataTransfer.files[0])go(e.dataTransfer.files[0])};
+file.onchange=()=>{if(file.files[0])go(file.files[0])};
+
+fetch('/meta').then(r=>r.json()).then(m=>{
+  document.getElementById('metanote').innerHTML=
+    `Operating point: ε = ${(m.epsilon*100).toFixed(1)}% · α(general) = ${m.alpha_general.toFixed(4)} · α(structural) = ${m.alpha_structural.toFixed(4)}. `+
+    `One-way (monotone) features — general: ${(m.oneway.general||[]).join(', ')||'none'}; structural: ${(m.oneway.structural||[]).join(', ')}.`;
+}).catch(()=>{});
+
+function bar(p,alpha){
+  const max=Math.max(p,alpha)*1.6||0.02;
+  const pw=Math.min(100,p/max*100), tw=Math.min(100,alpha/max*100);
+  return `<div class="track"><div class="fill" style="width:${pw}%"></div><div class="thr" style="left:${tw}%"></div></div>`;
+}
+function shapRows(shap){
+  if(!shap||!shap.length) return '';
+  const m=Math.max(...shap.map(s=>Math.abs(s.contribution)))||1;
+  return '<div class="shap">'+shap.slice(0,6).map(s=>{
+    const w=Math.round(Math.abs(s.contribution)/m*120);
+    return `<div class="row"><span class="fn" title="${s.feature}">${s.feature}</span>`+
+           `<span class="b ${s.contribution>=0?'pos':'neg'}" style="width:${w}px"></span>`+
+           `<span class="v">${s.contribution>=0?'+':''}${s.contribution.toFixed(2)} · val ${s.value}</span></div>`;
+  }).join('')+'</div>';
+}
+function viewCard(v){
+  return `<div class="view"><div class="name">${v.view} view</div>`+
+    `<div class="stat">p-value <b>${v.p_value.toFixed(4)}</b> vs α <b>${v.alpha.toFixed(4)}</b> — `+
+    `<span class="${v.rejects?'reject':'pass'}">${v.rejects?'REJECTS':'passes'}</span></div>`+
+    bar(v.p_value,v.alpha)+
+    `<div class="stat" style="font-size:11px">red line = α threshold; a bar left of it means the view rejects</div>`+
+    shapRows(v.shap)+`</div>`;
+}
+function featTable(f){
+  return '<table class="feat">'+Object.entries(f).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')+'</table>';
+}
+
+function go(f){
+  if(f.name && !/\.pdf$/i.test(f.name)){err.textContent='Please choose a PDF file.';return;}
+  lastFile=f; err.textContent=''; result.style.display='block';
+  result.innerHTML='<div class="card"><span class="spin"></span> Classifying '+f.name+' …</div>';
+  const fd=new FormData(); fd.append('file',f);
+  fetch('/api/classify',{method:'POST',body:fd}).then(async r=>{
+    const d=await r.json();
+    if(!r.ok){result.innerHTML='<div class="card err">'+(d.error||'error')+'</div>';return;}
+    render(d,f.name);
+  }).catch(e=>{result.innerHTML='<div class="card err">'+e+'</div>';});
+}
+
+function render(d,name){
+  const mal=d.verdict==='Malicious';
+  result.innerHTML=`<div class="card">
+    <div class="verdict">
+      <span class="pill ${mal?'mal':'ben'}">${d.verdict}</span>
+      <span class="meta">${name} · ${d.size_kb} KB · header ${d.header||'?'} ${d.flagged_by.length?'· flagged by '+d.flagged_by.join(' + ')+' view':''}</span>
+    </div>
+    <h3>Per-view conformal test</h3>
+    <div class="views">${d.views.map(viewCard).join('')}</div>
+    <h3>Extracted features</h3>
+    ${featTable(d.features)}
+    <div style="margin-top:16px">
+      <button class="btn ghost" id="atkbtn" ${mal?'':'disabled title="attack demo applies to flagged malware"'}>Run budget-20 evasion attack</button>
+    </div>
+    <div id="atk"></div>
+  </div>`;
+  const b=document.getElementById('atkbtn');
+  if(b&&mal) b.onclick=runAttack;
+}
+
+function runAttack(){
+  const atk=document.getElementById('atk');
+  atk.innerHTML='<div style="margin-top:12px"><span class="spin"></span> Running add-only veto-aware attack …</div>';
+  const fd=new FormData(); fd.append('file',lastFile);
+  fetch('/api/attack',{method:'POST',body:fd}).then(async r=>{
+    const d=await r.json();
+    if(!r.ok){atk.innerHTML='<div class="err">'+(d.error||'error')+'</div>';return;}
+    if(!d.trace||!d.trace.length){atk.innerHTML='<div class="note">'+(d.note||'nothing to attack')+'</div>';return;}
+    const rows=d.trace.map(s=>`<tr><td>${s.step}</td><td>${s.action}</td>`+
+      `<td>${s.p_general.toFixed(3)}</td><td>${s.p_structural.toFixed(3)}</td>`+
+      `<td class="${s.caught?'caught':'evaded'}">${s.caught?'caught':'evaded'}</td></tr>`).join('');
+    const verdict=d.still_caught?`<b class="caught">Still caught after the full budget.</b>`
+                                 :`<b class="evaded">Evaded at step ${d.evaded_at_step}.</b>`;
+    atk.innerHTML=`<h3>Evasion attack trace</h3><table class="trace"><tr><th>step</th><th>edit</th>`+
+      `<th>p · general</th><th>p · structural</th><th>veto</th></tr>${rows}</table>`+
+      `<div class="note">${verdict} The attacker adds benign-looking content but cannot remove the payload; `+
+      `it must fool both views at once to evade the veto.</div>`;
+  }).catch(e=>{atk.innerHTML='<div class="err">'+e+'</div>';});
+}
+</script>
+</body>
+</html>
