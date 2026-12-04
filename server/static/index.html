@@ -56,14 +56,14 @@
 <div class="wrap">
   <header>
     <h1>AEGIS — Document Malware Detector</h1>
-    <div class="sub">Adversarially-robust Explainable Guard via Independent Subspaces · live PDF classification (real pipeline)</div>
+    <div class="sub">Adversarially-robust Explainable Guard via Independent Subspaces · live classification — PDF, Word &amp; Excel (real pipeline)</div>
   </header>
   <div class="bar"></div>
 
   <div id="drop" class="drop">
-    <p class="big">Drop a PDF here, or click to choose a file</p>
-    <p>The real detector runs locally: two views → conformal p-values → cross-view veto.</p>
-    <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+    <p class="big">Drop a document here, or click to choose a file</p>
+    <p>PDF, or legacy Word/Excel (.doc / .xls). The real detector runs locally: two views → conformal p-values → cross-view veto.</p>
+    <input id="file" type="file" accept=".pdf,.doc,.xls,application/pdf" hidden>
   </div>
   <div id="err" class="err"></div>
 
@@ -89,9 +89,10 @@ drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');if(e.dataTransf
 file.onchange=()=>{if(file.files[0])go(file.files[0])};
 
 fetch('/meta').then(r=>r.json()).then(m=>{
+  const p=m.pdf||{};
   document.getElementById('metanote').innerHTML=
-    `Operating point: ε = ${(m.epsilon*100).toFixed(1)}% · α(general) = ${m.alpha_general.toFixed(4)} · α(structural) = ${m.alpha_structural.toFixed(4)}. `+
-    `One-way (monotone) features — general: ${(m.oneway.general||[]).join(', ')||'none'}; structural: ${(m.oneway.structural||[]).join(', ')}.`;
+    `PDF operating point: ε = ${((p.epsilon||0)*100).toFixed(1)}% · α(general) = ${(p.alpha_general||0).toFixed(4)} · α(structural) = ${(p.alpha_structural||0).toFixed(4)}. `+
+    `Word &amp; Excel detectors (ε = 5%) are built on first use. One-way PDF features — general: ${((p.oneway&&p.oneway.general)||[]).join(', ')||'none'}; structural: ${((p.oneway&&p.oneway.structural)||[]).join(', ')}.`;
 }).catch(()=>{});
 
 function bar(p,alpha){
@@ -122,7 +123,6 @@ function featTable(f){
 }
 
 function go(f){
-  if(f.name && !/\.pdf$/i.test(f.name)){err.textContent='Please choose a PDF file.';return;}
   lastFile=f; err.textContent=''; result.style.display='block';
   result.innerHTML='<div class="card"><span class="spin"></span> Classifying '+f.name+' …</div>';
   const fd=new FormData(); fd.append('file',f);
@@ -135,22 +135,25 @@ function go(f){
 
 function render(d,name){
   const mal=d.verdict==='Malicious';
+  const kind=(d.kind||'').toUpperCase();
+  const extra=d.size_kb?`· ${d.size_kb} KB · header ${d.header||'?'} `:'';
+  const canAttack=(d.kind==='pdf')&&mal;
   result.innerHTML=`<div class="card">
     <div class="verdict">
       <span class="pill ${mal?'mal':'ben'}">${d.verdict}</span>
-      <span class="meta">${name} · ${d.size_kb} KB · header ${d.header||'?'} ${d.flagged_by.length?'· flagged by '+d.flagged_by.join(' + ')+' view':''}</span>
+      <span class="meta">${name} · ${kind} ${extra}${d.flagged_by.length?'· flagged by '+d.flagged_by.join(' + ')+' view':''}</span>
     </div>
     <h3>Per-view conformal test</h3>
     <div class="views">${d.views.map(viewCard).join('')}</div>
     <h3>Extracted features</h3>
     ${featTable(d.features)}
-    <div style="margin-top:16px">
-      <button class="btn ghost" id="atkbtn" ${mal?'':'disabled title="attack demo applies to flagged malware"'}>Run budget-20 evasion attack</button>
-    </div>
+    ${d.kind==='pdf'?`<div style="margin-top:16px">
+      <button class="btn ghost" id="atkbtn" ${canAttack?'':'disabled title="attack demo applies to flagged malware"'}>Run budget-20 evasion attack</button>
+    </div>`:''}
     <div id="atk"></div>
   </div>`;
   const b=document.getElementById('atkbtn');
-  if(b&&mal) b.onclick=runAttack;
+  if(b&&canAttack) b.onclick=runAttack;
 }
 
 function runAttack(){

@@ -1,14 +1,17 @@
 # AEGIS — Document Malware Detector
 
 **Adversarially-robust Explainable Guard via Independent Subspaces.**
-A robust, explainable detector for malicious PDF documents, with a formal bound on its
-clean false-positive rate. This repository is the PDF reference implementation of the method in
-the author's PhD work (Paper 3).
+A robust, explainable detector for malicious **PDF, Word and Excel** documents, with a formal bound
+on its clean false-positive rate. This repository implements the method from the author's PhD work
+(Paper 3).
 
 Unlike a static demo, this app runs the **real pipeline on files you upload**: it extracts features
 from the raw bytes, scores two independent views, converts each score into a split-conformal
 p-value, and flags the file if *either* view rejects it. Verdict, per-view p-values and SHAP
 explanations are computed on the spot.
+
+Supported file types: **PDF**, and legacy **OLE** Word (`.doc`) and Excel (`.xls`). (Modern OOXML
+`.docx`/`.xlsx` is not supported yet.)
 
 ---
 
@@ -28,8 +31,9 @@ the detector is rebuilt from the bundled feature table; after that, classificati
 ### Command line
 
 ```bash
-python -m aegis.cli classify sample.pdf     # verdict + per-view p-values + SHAP
-python -m aegis.cli attack   sample.pdf     # budget-20 add-only evasion attack (needs pikepdf)
+python -m aegis.cli classify sample.pdf          # PDF, .doc or .xls -> verdict + p-values + SHAP
+python -m aegis.cli attack   sample.pdf          # budget-20 add-only evasion attack (PDF; needs pikepdf)
+python -m aegis.cli selftest-office  /dir/of/real/office/files   # validate the Word/Excel extractor
 ```
 
 ---
@@ -58,24 +62,50 @@ The optional **attack** endpoint reproduces the budget-20 add-only attacker on a
 appends benign-looking objects, streams, pages, images, metadata and padding (via `pikepdf`) but
 never removes the payload, and reports whether the file is still caught.
 
+### Word & Excel
+
+For OLE `.doc`/`.xls` files the two views are **structure** (container and metadata, from `olefile`)
+and **macro** (VBA code features from `olevba`, plus keyword counts). Each gets its own conformal
+threshold and the same cross-view veto applies, at ε = 5%.
+
+A note on fidelity, in the interest of honesty: the **structure (`s_`)** and **macro (`m_`)** features
+are produced by the *identical* code that built the training table, so they match by construction.
+The **keyword (`k_`)** features — counts of `auto_open`, `shell`, `createobject`, `chr`, … — were
+originally supplied by the source dataset's own feature file and are **reproduced here** with
+`olevba`. Before relying on the Word/Excel verdicts (e.g. for a demo), validate that reproduction:
+
+```bash
+python -m aegis.cli selftest-office  /path/to/real/office/files
+```
+
+Point it at a folder of the real Koutsokostas et al. dataset files (Zenodo record 4559436). It
+re-extracts features live and compares them, by filename, to the bundled training rows — reporting
+how closely `s_`/`m_` (should be ~100%) and `k_` match. The Word and Excel detectors themselves were
+rebuilt from the bundled tables and reproduce the paper's accuracy (Word ≈ 99%, Excel ≈ 95–96%).
+
 ---
 
 ## Repository layout
 
 ```
 aegis/
-  detector.py      rebuilds the fold-0 "rob" detector; classify() / attack()
-  extract.py       raw-PDF feature extractor (pdfid-style counts + pypdf fields)
-  cveto.py         conformal p-values, view models, cross-view veto
-  real_edits.py    add-only PDF edits used by the attack demo
-  cli.py           command-line interface
+  route.py            picks the detector for an uploaded file (PDF / .doc / .xls)
+  detector.py         PDF: rebuilds the fold-0 "rob" detector; classify() / attack()
+  extract.py          raw-PDF feature extractor (pdfid-style counts + pypdf fields)
+  office_detector.py  Word/Excel: rebuilds the fold-0 "rob" detector; classify()
+  office_extract.py   OLE feature extractor (structure + macro + reproduced keywords)
+  selftest.py         validates the live Office features against the training rows
+  cveto.py            conformal p-values, view models, cross-view veto
+  real_edits.py       add-only PDF edits used by the attack demo
+  cli.py              command-line interface
 server/
-  app.py           Flask app: /api/classify, /api/attack
+  app.py              Flask app: /api/classify, /api/attack
   static/index.html   the web UI
 data/
-  features_all.csv     features of 5,000 real CIC-Evasive-PDFMal2022 PDFs
-  nsga_chosen.json     the NSGA-II designs (per fold); this app uses fold-0 "rob"
-run.py             launches the web app
+  features_all.csv    features of 5,000 real CIC-Evasive-PDFMal2022 PDFs
+  nsga_chosen.json    PDF NSGA-II designs; this app uses fold-0 "rob"
+  office/             office_raw_twoview.csv, benign/maliciousFeatures.csv, nsga_word/excel.json
+run.py                launches the web app
 ```
 
 ---
@@ -95,9 +125,10 @@ behaviour closely, but pin to 1.9.1 if you need bit-for-bit identical thresholds
 
 ## Scope & limitations
 
-- **PDF only.** This is the reference implementation. The method applies to Word and Excel (OLE)
-  files in the thesis; adding them here means wiring an Office feature extractor (`oletools`) and the
-  Office feature tables into `detector.py`.
+- **File types:** PDF and legacy OLE `.doc`/`.xls`. Modern OOXML `.docx`/`.xlsx` is not supported yet.
+- **Word/Excel keyword features are reproduced, not original.** The `s_`/`m_` features match the
+  training extractor exactly; the `k_` keyword features are recomputed with `olevba`. Validate them
+  with `selftest-office` before relying on Word/Excel verdicts (see above).
 - **Research code, not an antivirus.** It demonstrates the method on a specific corpus and operating
   point; it is not hardened for production use. Do not use it as your only line of defence.
 - At ε = 1% the clean false-positive rate is *bounded*, not zero; expect occasional benign files to be

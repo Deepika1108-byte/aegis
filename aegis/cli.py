@@ -1,21 +1,23 @@
 """AEGIS command-line interface.
 
-    python -m aegis.cli classify path/to/file.pdf
-    python -m aegis.cli attack   path/to/file.pdf      # needs pikepdf
+    python -m aegis.cli classify path/to/file.pdf      # PDF, .doc or .xls
+    python -m aegis.cli attack   path/to/file.pdf      # PDF only (needs pikepdf)
+    python -m aegis.cli selftest-office  /dir/of/real/office/files
 """
-import sys
 import argparse
-from .detector import get_detector
+from . import route
 
 
-def _print_result(r):
+def _print_result(r, name):
     print()
-    print(f"  VERDICT : {r['verdict'].upper()}")
-    print(f"  file    : {r['size_kb']} KB, header {r['header']}")
+    print(f"  VERDICT : {r['verdict'].upper()}   [{r.get('kind', '?')}]")
+    if r.get("size_kb"):
+        print(f"  file    : {name}  ({r['size_kb']} KB, header {r.get('header', '')})")
+    else:
+        print(f"  file    : {name}")
     if r["flagged_by"]:
         print(f"  flagged by view(s): {', '.join(r['flagged_by'])}")
     print(f"  (clean false-positive budget epsilon = {r['epsilon']})")
-    print("  per-view conformal test:")
     for v in r["views"]:
         mark = "REJECT" if v["rejects"] else "pass"
         print(f"    {v['view']:11s}  p={v['p_value']:.4f}  alpha={v['alpha']:.4f}  -> {mark}")
@@ -26,21 +28,33 @@ def _print_result(r):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="aegis", description="AEGIS document-malware detector (PDF)")
+    ap = argparse.ArgumentParser(prog="aegis", description="AEGIS document-malware detector")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("classify", help="classify a PDF file")
+    c = sub.add_parser("classify", help="classify a PDF, .doc or .xls file")
     c.add_argument("path")
-    a = sub.add_parser("attack", help="run the budget-20 add-only evasion attack on a PDF (needs pikepdf)")
+    a = sub.add_parser("attack", help="budget-20 add-only evasion attack on a PDF (needs pikepdf)")
     a.add_argument("path")
     a.add_argument("--budget", type=int, default=20)
+    st = sub.add_parser("selftest-office", help="validate live Office features against the training rows")
+    st.add_argument("dir")
     args = ap.parse_args(argv)
 
-    D = get_detector()
+    if args.cmd == "selftest-office":
+        from . import selftest
+        selftest.run(args.dir)
+        return
+
+    import os
     raw = open(args.path, "rb").read()
+    name = os.path.basename(args.path)
 
     if args.cmd == "classify":
-        _print_result(D.classify(raw))
+        _print_result(route.classify(name, raw), name)
     elif args.cmd == "attack":
+        if route.detect_kind(raw) != "pdf":
+            print("\n  The evasion-attack demo is implemented for PDF only.\n")
+            return
+        D = route._get_pdf()
         res = D.attack(raw, budget=args.budget)
         print()
         if res.get("trace") == []:
