@@ -48,6 +48,7 @@
   .caught{color:var(--green);font-weight:700}.evaded{color:var(--red);font-weight:700}
   .err{color:var(--red);font-size:13px;margin-top:10px}
   .note{color:var(--muted);font-size:12px;margin-top:14px;line-height:1.45}
+  .borderline{background:#fff6ea;border:1px solid #e8c89a;color:#8a5a1f;font-size:12.5px;border-radius:8px;padding:9px 12px;margin-top:12px;line-height:1.45}
   .spin{display:inline-block;width:15px;height:15px;border:2px solid #cfe;border-top-color:var(--blue);border-radius:50%;animation:s .8s linear infinite;vertical-align:-2px}
   @keyframes s{to{transform:rotate(360deg)}}
 </style>
@@ -133,6 +134,30 @@ function go(f){
   }).catch(e=>{result.innerHTML='<div class="card err">'+e+'</div>';});
 }
 
+// Flag a decision as borderline when the deciding view lands within a factor of
+// ~2 of its alpha threshold (on the log scale) — i.e. a marginal rejection or a
+// near-rejection. Confident calls (p far from alpha either way) get no note.
+function marginNote(d){
+  const vs=d.views||[];
+  if(!vs.length) return '';
+  const ratio=v=>v.p_value/v.alpha;               // <1 rejects, close to 1 = borderline
+  if(d.verdict==='Malicious'){
+    const rej=vs.filter(v=>v.rejects);
+    if(!rej.length) return '';
+    const v=rej.reduce((a,b)=>ratio(a)<ratio(b)?a:b); // strongest rejection
+    if(ratio(v)<0.5) return '';                       // p well below alpha = confident
+    return `<div class="borderline"><b>⚠ Borderline / low-confidence.</b> The ${v.view} view rejected at `
+      +`p = ${v.p_value.toFixed(4)}, only just under α = ${v.alpha.toFixed(4)} — a marginal rejection, within the `
+      +`ε false-positive budget the method is allowed to spend. Verify a file like this (e.g. open it in a viewer) `
+      +`before treating the flag as certain.</div>`;
+  }
+  const v=vs.reduce((a,b)=>ratio(a)<ratio(b)?a:b);  // view closest to rejecting
+  if(ratio(v)>2) return '';                          // all views clear by a wide margin
+  return `<div class="borderline"><b>⚠ Borderline / low-confidence.</b> Cleared, but the ${v.view} view came close `
+    +`to rejecting (p = ${v.p_value.toFixed(4)} vs α = ${v.alpha.toFixed(4)}). A small change to the file could tip `
+    +`this either way, so treat the clean verdict as low-confidence.</div>`;
+}
+
 function render(d,name){
   const mal=d.verdict==='Malicious';
   const kind=(d.kind||'').toUpperCase();
@@ -143,6 +168,7 @@ function render(d,name){
       <span class="pill ${mal?'mal':'ben'}">${d.verdict}</span>
       <span class="meta">${name} · ${kind} ${extra}${d.flagged_by.length?'· flagged by '+d.flagged_by.join(' + ')+' view':''}</span>
     </div>
+    ${marginNote(d)}
     <h3>Per-view conformal test</h3>
     <div class="views">${d.views.map(viewCard).join('')}</div>
     <h3>Extracted features</h3>
