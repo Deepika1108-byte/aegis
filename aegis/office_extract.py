@@ -12,11 +12,14 @@ feature file; they are reproduced here with olevba keyword/IOC analysis. Run
 `python -m aegis.cli selftest-office <dir-of-real-files>` to measure how closely
 the reproduced k_ features match the bundled training rows before relying on them.
 """
+import io
 import re
 import collections
 import numpy as np
 import olefile
 from oletools.olevba import VBA_Parser
+
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"   # CFB/OLE2 header
 
 
 def entropy(b):
@@ -37,10 +40,10 @@ def _num(v):
 def structure_view(data):
     """VIEW 1: container + metadata (olefile). Identical to the training extractor."""
     f = dict(s_file_size=len(data), s_file_entropy=entropy(data),
-             s_is_ole=int(olefile.isOleFile(data)), s_is_zip=int(data[:2] == b'PK'))
+             s_is_ole=int(data[:8] == _OLE_MAGIC), s_is_zip=int(data[:2] == b'PK'))
     if not f['s_is_ole']:
         return f
-    ole = olefile.OleFileIO(data)
+    ole = olefile.OleFileIO(io.BytesIO(data))
     ents = ole.listdir(streams=True, storages=True)
     streams = ole.listdir(streams=True, storages=False)
     names = ['/'.join(e).lower() for e in ents]

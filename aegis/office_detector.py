@@ -49,6 +49,30 @@ def _load(fmt):
     return X, y, ids
 
 
+def _load_ooxml():
+    """OOXML (.docx/.xlsx, ZIP container) rows + macro view only.
+
+    The structure view is OLE-specific (olefile) and is all-NaN for OOXML, so it is
+    excluded; the macro view (olevba m_* + k_*) is container-agnostic and fully
+    populated for these files. Validated separately (see Paper3 results)."""
+    d = pd.read_csv(os.path.join(ODATA, "office_raw_twoview.csv"), low_memory=False)
+    d = d[d["error"].isna()].drop(columns=["error", "m_parse_error"], errors="ignore")
+    d = d[d.s_is_zip == 1]
+    kb = pd.read_csv(os.path.join(ODATA, "benignFeatures.csv"))
+    km = pd.read_csv(os.path.join(ODATA, "maliciousFeatures.csv"))
+    k = pd.concat([kb, km], ignore_index=True)
+    k.columns = [c.strip() for c in k.columns]
+    k = k.drop_duplicates("filename").set_index("filename")
+    k.columns = ["k_" + c.replace(" ", "_").replace(".", "_") for c in k.columns]
+    d = d.join(k, on="filename")
+    y = d["label"].astype(int).values
+    ids = d["filename"].astype(str).str.replace(r"\.\w+$", "", regex=True).values
+    macro_cols = [c for c in d.columns
+                  if (c.startswith("m_") or c.startswith("k_")) and c != "m_vba_stomping"]
+    X = d[macro_cols].astype(float).reset_index(drop=True)
+    return X, y, ids
+
+
 class AegisOffice:
     def __init__(self, fmt, verbose=True):
         assert fmt in ("word", "excel")
@@ -137,3 +161,47 @@ class AegisOffice:
             flagged_by=which, epsilon=EPS, format=self.fmt,
             features=shown, views=rep,
         )
+
+
+class AegisOOXML(AegisOffice):
+    """Macro-view conformal detector for modern OOXML (.docx / .xlsx).
+
+    OOXML is a ZIP/OOXML container, not OLE, so the structure view does not apply;
+    this detector uses the single container-agnostic macro view (olevba m_* + k_*),
+    which runs identically on .doc/.xls and .docx/.docm/.xlsx/.xlsm. The whole
+    epsilon budget goes to the one view (clean FPR <= epsilon by the same conformal
+    rule). Validated separately with leakage-free grouped 5-fold CV:
+    accuracy 94.1%, TPR 93.8%, FPR 5.0% (eps=0.05, n=2717)."""
+
+    def __init__(self, verbose=True):
+        self.fmt = "ooxml"
+        if verbose:
+            print("[AEGIS] rebuilding the OOXML macro-view detector ...", flush=True)
+        X, y, ids = _load_ooxml()
+        self.cols = list(X.columns)
+        self.Xn = X.values.astype(float)
+        self.y = y
+        self.view_names = ["macro"]
+        self.VIEWS = {"macro": list(self.cols)}
+        groups = pd.factorize(np.array(ids))[0]
+
+        outer = StratifiedGroupKFold(NF, shuffle=True, random_state=0)
+        tr, te = list(outer.split(self.Xn, y, groups))[0]
+        inner = StratifiedGroupKFold(10, shuffle=True, random_state=1)
+        parts = [tr[b] for _, b in inner.split(self.Xn[tr], y[tr], groups[tr])]
+        cal = np.concatenate(parts[0:3])     # 30% calibration (larger -> stable conformal threshold)
+        train = np.concatenate(parts[3:])    # 70% train (OOXML uses no NSGA split, unlike OLE)
+        cal_b = self.Xn[cal][y[cal] == 0]
+
+        on = list(range(len(self.cols)))           # all macro features, free roles
+        model = fit_view(self.Xn[train][:, on], y[train])
+        self.cidx = [on]
+        self.det = VetoDetector([model], [on], [EPS], "ooxml-macro").calibrate(cal_b, EPS)
+        self.oneway = {"macro": []}
+        try:
+            import shap
+            self.explainers = [shap.TreeExplainer(model)]
+        except Exception:
+            self.explainers = None
+        if verbose:
+            print(f"[AEGIS] OOXML ready. epsilon={EPS}, alpha_macro={self.det.alphas[0]:.4f}", flush=True)
