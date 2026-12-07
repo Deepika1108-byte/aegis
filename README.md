@@ -154,6 +154,13 @@ behaviour closely, but pin to 1.9.1 if you need bit-for-bit identical thresholds
   with `selftest-office` before relying on Word/Excel verdicts (see above).
 - **Research code, not an antivirus.** It demonstrates the method on a specific corpus and operating
   point; it is not hardened for production use. Do not use it as your only line of defence.
+- **Word/Excel files without macros are not scored.** Every benign `.doc`/`.xls` in the training
+  corpus carries a VBA project, so the detector learned "no VBA" as a malicious sign and flagged
+  ordinary macro-free files (for example, files saved from LibreOffice). An OLE file with no VBA, no
+  Excel 4.0 (XLM) macros, no embedded OLE objects (`ObjectPool`) and no encryption is now reported
+  **Benign** without scoring, with a note saying so. In the training corpus this gate lets through 4 of
+  12,918 malicious OLE files (0.03%) and none of the files that carry XLM macros, embedded objects or
+  encryption. Threats without macros (DDE fields, document exploits) remain out of scope.
 - At ε = 1% the clean false-positive rate is *bounded*, not zero; expect occasional benign files to be
   flagged, as the guarantee allows.
 - Open malicious PDFs only in a safe, isolated environment.

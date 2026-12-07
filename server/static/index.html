@@ -169,8 +169,8 @@ function render(d,name){
       <span class="meta">${name} · ${kind} ${extra}${d.flagged_by.length?'· flagged by '+d.flagged_by.join(' + ')+' view':''}</span>
     </div>
     ${marginNote(d)}
-    <h3>Per-view conformal test</h3>
-    <div class="views">${d.views.map(viewCard).join('')}</div>
+    ${d.views.length?`<h3>Per-view conformal test</h3>
+    <div class="views">${d.views.map(viewCard).join('')}</div>`:''}
     ${d.scope_note?`<div class="note">${d.scope_note}</div>`:''}
     <h3>Extracted features</h3>
     ${featTable(d.features)}
