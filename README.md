@@ -85,6 +85,15 @@ The optional **attack** endpoint reproduces the budget-20 add-only attacker on a
 appends benign-looking objects, streams, pages, images, metadata and padding (via `pikepdf`) but
 never removes the payload, and reports whether the file is still caught.
 
+**Normalisation (on by default).** Packing a PDF's objects into compressed object streams hides
+`/JavaScript` and `/OpenAction` from raw-byte keyword counts without changing what the file does.
+The live detector therefore re-saves every PDF with its object streams unpacked (`pikepdf`) before
+extracting features, and its conformal thresholds are set on *normalised* clean calibration files
+(`data/features_normalised.csv`, built with `tools/make_normalised_features.py`); the view models are
+unchanged. On the real CIC-Evasive-PDFMal2022 files (seed 0, five folds) this keeps the clean FPR at
+0.5% and catches 96.8% of caught malware after an object-stream + add-only attack, against 19.6%
+without it. Set `AEGIS_NORMALISE=0` to run the original detector of the paper.
+
 ### Word & Excel
 
 For OLE `.doc`/`.xls` files the two views are **structure** (container and metadata, from `olefile`)

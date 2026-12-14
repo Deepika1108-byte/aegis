@@ -19,7 +19,7 @@ import pandas as pd
 from sklearn.model_selection import StratifiedGroupKFold
 
 from .cveto import fit_view, VetoDetector, p_values
-from .extract import extract_bytes
+from .extract import extract_bytes, normalise_bytes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "..", "data")
@@ -34,6 +34,11 @@ VIEWS = {"general": PDF_G, "structural": PDF_S}
 EPS = 0.01
 NF = 5
 ROLE = {"off": 0, "free": 1, "mono": 2}
+# Normalisation defence (thesis Section 7.4): unpack object streams before extracting features,
+# and set the conformal thresholds on normalised clean calibration files. Set AEGIS_NORMALISE=0
+# to get the original detector of the paper.
+NORMALISE = os.environ.get("AEGIS_NORMALISE", "1") != "0"
+NORM_CSV = os.path.join(DATA, "features_normalised.csv")
 
 NICE = {"pdfsize": "size (KB)", "JS": "/JS", "Javascript": "/JavaScript",
         "OpenAction": "/OpenAction", "launch": "/Launch", "AA": "/AA",
@@ -92,6 +97,23 @@ class AegisPDF:
         cal = np.concatenate(parts[0:2])
         train = np.concatenate(parts[5:])
         cal_b = self.Xn[cal][y[cal] == 0]
+        self.normalised = False
+        if NORMALISE and os.path.exists(NORM_CSV):
+            nd = pd.read_csv(NORM_CSV).drop_duplicates("Fine name").set_index("Fine name")
+            cal_ids = np.array(ids)[cal][y[cal] == 0]
+            rows, miss = [], 0
+            for k, xo in zip(cal_ids, cal_b):
+                if k in nd.index:
+                    rows.append(nd.loc[k, self.cols].values.astype(float))
+                else:
+                    rows.append(xo); miss += 1
+            cal_b = np.array(rows)
+            self.normalised = True
+            if verbose:
+                print(f"[AEGIS] normalisation on: thresholds set on {len(rows)} normalised clean "
+                      f"calibration files ({miss} without a normalised row)", flush=True)
+        elif NORMALISE and verbose:
+            print("[AEGIS] normalisation OFF: data/features_normalised.csv not found", flush=True)
 
         models, cidx = [], []
         for vn in self.view_names:
@@ -115,7 +137,11 @@ class AegisPDF:
 
     # ---- feature extraction from raw bytes, in the model's column order ----
     def _vector(self, raw):
+        ok = False
+        if self.normalised:
+            raw, ok = normalise_bytes(raw)
         f = extract_bytes(raw)
+        f["_normalised"] = ok
         row = []
         for c in self.cols:
             if c == "header_version":
@@ -172,6 +198,7 @@ class AegisPDF:
             size_kb=round(len(raw) / 1024),
             features=shown,
             views=rep,
+            normalised=bool(f.get("_normalised", False)),
         )
 
     # ---- optional: the budget-20 add-only veto-aware attack on a real file ----

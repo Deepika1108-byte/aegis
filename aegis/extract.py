@@ -28,6 +28,24 @@ def count_name(data: bytes, token: str) -> int:
     return len(re.findall(rb"/" + t + rb"(?![A-Za-z0-9])", data))
 
 
+def normalise_bytes(raw: bytes):
+    """Undo storage tricks before counting: re-save the PDF with its object streams unpacked,
+    so every object and name is written as plain text again (content is not changed).
+    Returns (bytes, ok). If pikepdf is missing or cannot open the file, the original bytes
+    are returned with ok=False. See thesis Section 7.4: packing objects into compressed
+    object streams hides /JavaScript and /OpenAction from raw-byte keyword counts."""
+    import io as _io
+    try:
+        import pikepdf
+        pdf = pikepdf.open(_io.BytesIO(raw))
+        buf = _io.BytesIO()
+        pdf.save(buf, object_stream_mode=pikepdf.ObjectStreamMode.disable)
+        pdf.close()
+        return buf.getvalue(), True
+    except Exception:
+        return raw, False
+
+
 def extract(path: str) -> dict:
     return extract_bytes(open(path, "rb").read())
 

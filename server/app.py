@@ -34,7 +34,8 @@ def index():
 def meta():
     return jsonify(dict(
         pdf=dict(alpha_general=PDF.det.alphas[0], alpha_structural=PDF.det.alphas[1],
-                 epsilon=PDF.det.alphas[0] + PDF.det.alphas[1], oneway=PDF.oneway),
+                 epsilon=PDF.det.alphas[0] + PDF.det.alphas[1], oneway=PDF.oneway,
+                 normalised=bool(getattr(PDF, "normalised", False))),
     ))
 
 

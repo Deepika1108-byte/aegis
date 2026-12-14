@@ -93,6 +93,7 @@ fetch('/meta').then(r=>r.json()).then(m=>{
   const p=m.pdf||{};
   document.getElementById('metanote').innerHTML=
     `PDF operating point: ε = ${((p.epsilon||0)*100).toFixed(1)}% · α(general) = ${(p.alpha_general||0).toFixed(4)} · α(structural) = ${(p.alpha_structural||0).toFixed(4)}. `+
+    (p.normalised?'PDFs are normalised before scoring (object streams unpacked), so keywords hidden in compressed object streams are still counted. ':'')+
     `Word &amp; Excel detectors (ε = 5%) are built on first use. One-way PDF features — general: ${((p.oneway&&p.oneway.general)||[]).join(', ')||'none'}; structural: ${((p.oneway&&p.oneway.structural)||[]).join(', ')}.`;
 }).catch(()=>{});
 
